@@ -36,6 +36,7 @@ cmd:
     logout:
       about: "登出並刪除儲存的憑證"
       profile: "要刪除的設定檔"
+      all: "刪除所有已儲存的設定檔"
     status:
       about: "顯示目前的身份驗證狀態"
 

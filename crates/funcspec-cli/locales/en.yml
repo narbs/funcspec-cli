@@ -36,6 +36,7 @@ cmd:
     logout:
       about: "Log out and remove stored credentials"
       profile: "Profile to remove"
+      all: "Remove all stored profiles"
     status:
       about: "Show current authentication status"
 

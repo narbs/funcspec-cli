@@ -6,6 +6,25 @@ use std::path::{Path, PathBuf};
 const CONFIG_DIR: &str = "funcspec";
 const CONFIG_FILE: &str = "config.toml";
 
+/// Environment variable that overrides the stored API key for every command.
+pub const API_KEY_ENV: &str = "FUNCSPEC_API_KEY";
+/// Environment variable that overrides the stored host for every command.
+pub const HOST_ENV: &str = "FUNCSPEC_HOST";
+
+/// Return `FUNCSPEC_API_KEY` if it is set to a non-empty value.
+pub fn env_api_key() -> Option<String> {
+    std::env::var(API_KEY_ENV).ok().filter(|k| !k.is_empty())
+}
+
+/// Where the effective API key comes from.
+#[derive(Debug, Clone, PartialEq)]
+pub enum KeySource {
+    /// `FUNCSPEC_API_KEY` is set and overrides any stored profile.
+    Env,
+    /// The named profile stored in the global config file.
+    Profile(String),
+}
+
 /// Per-directory local config stored in `.funcspec` at the repo root.
 ///
 /// Overrides the global profile's `default_project` for commands run within
@@ -158,6 +177,17 @@ impl Config {
         }
 
         self.profiles.get(&self.active_profile).cloned()
+    }
+
+    /// Report where the effective API key comes from, if anywhere.
+    pub fn api_key_source(&self) -> Option<KeySource> {
+        if env_api_key().is_some() {
+            return Some(KeySource::Env);
+        }
+        self.profiles
+            .get(&self.active_profile)
+            .filter(|p| !p.api_key.is_empty())
+            .map(|_| KeySource::Profile(self.active_profile.clone()))
     }
 
     /// Return the config file path, respecting `XDG_CONFIG_HOME`.
@@ -325,6 +355,27 @@ mod tests {
         assert_eq!(loaded.profiles.len(), 2);
         assert_eq!(loaded.profiles["default"].api_key, "key1");
         assert_eq!(loaded.profiles["work"].api_key, "key2");
+    }
+
+    #[test]
+    fn api_key_source_prefers_env() {
+        let _env = EnvGuard::unset(ENV_VARS);
+        let config = make_config_with_profile();
+        assert_eq!(
+            config.api_key_source(),
+            Some(KeySource::Profile("default".into()))
+        );
+        unsafe { std::env::set_var("FUNCSPEC_API_KEY", "env_key") };
+        assert_eq!(config.api_key_source(), Some(KeySource::Env));
+    }
+
+    #[test]
+    fn api_key_source_none_without_profile_or_env() {
+        let _env = EnvGuard::unset(ENV_VARS);
+        assert_eq!(Config::default().api_key_source(), None);
+        // An empty env var does not count as a key
+        unsafe { std::env::set_var("FUNCSPEC_API_KEY", "") };
+        assert_eq!(Config::default().api_key_source(), None);
     }
 
     #[test]

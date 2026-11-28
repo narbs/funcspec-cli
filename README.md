@@ -92,9 +92,10 @@ Options:
 
 ```sh
 funcspec auth login                 # Interactive login (prompts for API key)
-funcspec auth login --key <key>     # Non-interactive (or set FUNCSPEC_API_KEY)
-funcspec auth status                # Show current auth state
-funcspec auth logout
+funcspec auth login --key <key>     # Non-interactive (or set FUNCSPEC_API_KEY when stdin is not a TTY)
+funcspec auth status                # Show current auth state and where the key comes from
+funcspec auth logout                # Remove the default profile (--profile <name> for others)
+funcspec auth logout --all          # Remove every stored profile
 ```
 
 Config supports named profiles (e.g. a default prod profile and a staging

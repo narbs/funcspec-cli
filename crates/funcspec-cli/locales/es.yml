@@ -36,6 +36,7 @@ cmd:
     logout:
       about: "Cerrar sesión y eliminar credenciales almacenadas"
       profile: "Perfil a eliminar"
+      all: "Eliminar todos los perfiles guardados"
     status:
       about: "Mostrar el estado de autenticación actual"
 

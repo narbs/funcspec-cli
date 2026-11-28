@@ -36,6 +36,7 @@ cmd:
     logout:
       about: "Abmelden und gespeicherte Anmeldedaten entfernen"
       profile: "Zu entfernendes Profil"
+      all: "Alle gespeicherten Profile entfernen"
     status:
       about: "Aktuellen Authentifizierungsstatus anzeigen"
 
