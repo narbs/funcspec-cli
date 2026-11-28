@@ -36,6 +36,7 @@ cmd:
     logout:
       about: "Se déconnecter et supprimer les identifiants stockés"
       profile: "Profil à supprimer"
+      all: "Supprimer tous les profils enregistrés"
     status:
       about: "Afficher le statut d'authentification actuel"
 

@@ -36,6 +36,7 @@ cmd:
     logout:
       about: "注销并删除存储的凭据"
       profile: "要删除的配置文件"
+      all: "删除所有已保存的配置文件"
     status:
       about: "显示当前身份验证状态"
 

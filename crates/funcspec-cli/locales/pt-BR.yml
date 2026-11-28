@@ -36,6 +36,7 @@ cmd:
     logout:
       about: "Fazer logout e remover credenciais armazenadas"
       profile: "Perfil a remover"
+      all: "Remover todos os perfis armazenados"
     status:
       about: "Mostrar o status de autenticação atual"
 

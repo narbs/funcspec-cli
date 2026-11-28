@@ -1,9 +1,11 @@
+use std::io::IsTerminal;
+
 use anyhow::{Context, Result};
 use console::style;
 use funcspec_client::FuncspecClient;
 use rust_i18n::t;
 
-use crate::config::{Config, Profile};
+use crate::config::{API_KEY_ENV, Config, KeySource, Profile, env_api_key};
 
 pub enum AuthCmd {
     Login {
@@ -13,6 +15,7 @@ pub enum AuthCmd {
     },
     Logout {
         profile: String,
+        all: bool,
     },
     Status,
 }
@@ -33,7 +36,6 @@ pub fn build_command() -> clap::Command {
                 .arg(
                     clap::Arg::new("key")
                         .long("key")
-                        .env("FUNCSPEC_API_KEY")
                         .help(t!("cmd.auth.login.key").to_string()),
                 )
                 .arg(
@@ -51,6 +53,13 @@ pub fn build_command() -> clap::Command {
                         .long("profile")
                         .default_value("default")
                         .help(t!("cmd.auth.logout.profile").to_string()),
+                )
+                .arg(
+                    clap::Arg::new("all")
+                        .long("all")
+                        .action(clap::ArgAction::SetTrue)
+                        .conflicts_with("profile")
+                        .help(t!("cmd.auth.logout.all").to_string()),
                 ),
         )
         .subcommand(clap::Command::new("status").about(t!("cmd.auth.status.about").to_string()))
@@ -65,6 +74,7 @@ pub async fn dispatch(matches: &clap::ArgMatches) -> Result<()> {
         },
         Some(("logout", m)) => AuthCmd::Logout {
             profile: m.get_one::<String>("profile").unwrap().clone(),
+            all: m.get_flag("all"),
         },
         Some(("status", _)) => AuthCmd::Status,
         _ => {
@@ -78,13 +88,25 @@ pub async fn dispatch(matches: &clap::ArgMatches) -> Result<()> {
 pub async fn run(cmd: AuthCmd) -> Result<()> {
     match cmd {
         AuthCmd::Login { host, key, profile } => {
+            // `--key` wins. Otherwise prompt when interactive, so a stale
+            // FUNCSPEC_API_KEY can't silently block a fresh login. Fall back to
+            // the env var only for non-interactive use (CI, scripts).
+            let mut key_from_env = false;
             let api_key = match key {
                 Some(k) => k,
-                None => {
+                None if std::io::stdin().is_terminal() => {
                     eprint!("API key: ");
                     rpassword::read_password()
                         .context("Failed to read API key. Pass --key or set FUNCSPEC_API_KEY.")?
                 }
+                None => match env_api_key() {
+                    Some(k) => {
+                        eprintln!("Using API key from {API_KEY_ENV}");
+                        key_from_env = true;
+                        k
+                    }
+                    None => anyhow::bail!("No API key provided. Pass --key or set {API_KEY_ENV}."),
+                },
             };
 
             eprint!("Validating... ");
@@ -99,6 +121,13 @@ pub async fn run(cmd: AuthCmd) -> Result<()> {
                     // Still save if it was a 404 on auth endpoint (endpoint might not exist yet)
                     // but fail on auth errors
                     if matches!(e, funcspec_client::Error::Auth(_)) {
+                        if key_from_env {
+                            eprintln!(
+                                "{} the key came from {API_KEY_ENV}; update it or run {} and log in again",
+                                style("hint:").cyan().bold(),
+                                style(format!("unset {API_KEY_ENV}")).cyan()
+                            );
+                        }
                         return Err(e.into());
                     }
                     eprintln!(
@@ -125,10 +154,37 @@ pub async fn run(cmd: AuthCmd) -> Result<()> {
                 style(&profile).cyan(),
                 Config::config_path()?.display()
             );
+            if env_api_key().is_some_and(|k| k != config.profiles[&profile].api_key) {
+                eprintln!(
+                    "{} {API_KEY_ENV} is set in your environment and overrides the saved key \
+                     for every command. Run {} (and remove it from your shell profile) to use this profile.",
+                    style("warning:").yellow().bold(),
+                    style(format!("unset {API_KEY_ENV}")).cyan()
+                );
+            }
             Ok(())
         }
 
-        AuthCmd::Logout { profile } => {
+        AuthCmd::Logout { all: true, .. } => {
+            let mut config = Config::load()?;
+            let removed = config.profiles.len();
+            if removed > 0 {
+                config.profiles.clear();
+                config.active_profile = "default".into();
+                config.save()?;
+            }
+            eprintln!(
+                "Removed {removed} profile(s) from {}",
+                Config::config_path()?.display()
+            );
+            warn_env_key_still_set();
+            Ok(())
+        }
+
+        AuthCmd::Logout {
+            profile,
+            all: false,
+        } => {
             let mut config = Config::load()?;
             if config.profiles.remove(&profile).is_some() {
                 // If we removed the active profile, clear it
@@ -143,19 +199,46 @@ pub async fn run(cmd: AuthCmd) -> Result<()> {
                 config.save()?;
                 eprintln!("Removed profile {}", style(&profile).cyan());
             } else {
-                eprintln!("Profile {} not found", style(&profile).yellow());
+                eprintln!(
+                    "Profile {} not found in {}",
+                    style(&profile).yellow(),
+                    Config::config_path()?.display()
+                );
             }
+            warn_env_key_still_set();
             Ok(())
         }
 
         AuthCmd::Status => {
             let config = Config::load()?;
+            let config_path = Config::config_path()?;
+            let source = config.api_key_source();
             match config.active_profile() {
                 Some(profile) => {
-                    eprintln!("Profile:  {}", style(&config.active_profile).cyan().bold());
+                    let saved = config.profiles.contains_key(&config.active_profile);
+                    let note = if saved {
+                        ""
+                    } else {
+                        " (not saved; from environment)"
+                    };
+                    eprintln!(
+                        "Profile:  {}{note}",
+                        style(&config.active_profile).cyan().bold()
+                    );
                     eprintln!("Host:     {}", profile.host);
                     let masked = mask_key(&profile.api_key);
                     eprintln!("API key:  {masked}");
+                    let source_desc = match &source {
+                        Some(KeySource::Env) => format!("{API_KEY_ENV} env var"),
+                        _ => "config file".to_string(),
+                    };
+                    eprintln!("Source:   {source_desc}");
+                    let exists = if config_path.exists() {
+                        ""
+                    } else {
+                        " (not found)"
+                    };
+                    eprintln!("Config:   {}{exists}", config_path.display());
                     if let Some(ref proj) = profile.default_project {
                         eprintln!("Project:  {proj}");
                     }
@@ -166,7 +249,19 @@ pub async fn run(cmd: AuthCmd) -> Result<()> {
                         Ok(user) => {
                             eprintln!("{} — {}", style("authenticated").green(), user.name,)
                         }
-                        Err(e) => eprintln!("{} {e}", style("error:").red()),
+                        Err(e) => {
+                            eprintln!("{} {e}", style("error:").red());
+                            if source == Some(KeySource::Env)
+                                && matches!(e, funcspec_client::Error::Auth(_))
+                            {
+                                eprintln!(
+                                    "{} the key comes from {API_KEY_ENV}; update it or run {} and then {}",
+                                    style("hint:").cyan().bold(),
+                                    style(format!("unset {API_KEY_ENV}")).cyan(),
+                                    style("funcspec auth login").cyan()
+                                );
+                            }
+                        }
                     }
                 }
                 None => {
@@ -178,6 +273,18 @@ pub async fn run(cmd: AuthCmd) -> Result<()> {
             }
             Ok(())
         }
+    }
+}
+
+/// After a logout, the env var still authenticates every command — say so.
+fn warn_env_key_still_set() {
+    if env_api_key().is_some() {
+        eprintln!(
+            "{} {API_KEY_ENV} is still set, so commands will keep authenticating with it. \
+             Run {} (and remove it from your shell profile) to fully log out.",
+            style("warning:").yellow().bold(),
+            style(format!("unset {API_KEY_ENV}")).cyan()
+        );
     }
 }
 
@@ -280,5 +387,32 @@ mod tests {
         let m = cmd.try_get_matches_from(["auth", "logout"]).unwrap();
         let sub = m.subcommand_matches("logout").unwrap();
         assert_eq!(sub.get_one::<String>("profile").unwrap(), "default");
+        assert!(!sub.get_flag("all"));
+    }
+
+    #[test]
+    fn build_command_login_ignores_env_key() {
+        let _env = EnvGuard::unset(&["FUNCSPEC_API_KEY"]);
+        unsafe { std::env::set_var("FUNCSPEC_API_KEY", "stale") };
+        let m = build_command()
+            .try_get_matches_from(["auth", "login"])
+            .unwrap();
+        let sub = m.subcommand_matches("login").unwrap();
+        // The env var must not pre-fill --key; login decides how to use it.
+        assert!(sub.get_one::<String>("key").is_none());
+    }
+
+    #[test]
+    fn build_command_logout_all() {
+        let m = build_command()
+            .try_get_matches_from(["auth", "logout", "--all"])
+            .unwrap();
+        assert!(m.subcommand_matches("logout").unwrap().get_flag("all"));
+    }
+
+    #[test]
+    fn build_command_logout_all_conflicts_with_profile() {
+        let r = build_command().try_get_matches_from(["auth", "logout", "--all", "--profile", "x"]);
+        assert!(r.is_err());
     }
 }

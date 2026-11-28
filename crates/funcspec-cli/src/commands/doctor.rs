@@ -7,7 +7,7 @@ use console::style;
 use rust_i18n::t;
 use serde::{Deserialize, Serialize};
 
-use crate::config::{Config, LocalConfig};
+use crate::config::{API_KEY_ENV, Config, HOST_ENV, KeySource, LocalConfig, env_api_key};
 use crate::context::resolve_project_slug;
 
 const LLM_CONFIG_FILES: &[&str] = &[
@@ -189,6 +189,19 @@ pub async fn run(args: DoctorArgs) -> Result<()> {
 
     // Check 1: CLI version (always runs)
     results.push(check_cli_version(args.timeout, args.verbose).await);
+
+    // Where configuration comes from (always runs, informational)
+    if let Ok(global_path) = Config::config_path() {
+        results.push(check_config_sources(
+            &global_path,
+            &dir,
+            env_api_key().is_some(),
+            std::env::var(HOST_ENV)
+                .ok()
+                .filter(|h| !h.is_empty())
+                .as_deref(),
+        ));
+    }
 
     // Check 2: API key configured (always runs)
     let key_check = check_api_key_configured();
@@ -424,16 +437,113 @@ async fn check_api_key_valid(timeout_secs: u64) -> CheckResult {
 
     match client_with_timeout.validate_auth().await {
         Ok(user) => CheckResult::pass("api_key_valid", format!("authenticated ({})", user.name)),
-        Err(e) if matches!(e, funcspec_client::Error::Auth(_)) => CheckResult::fail(
-            "api_key_valid",
-            format!("invalid API key: {e}"),
-            Some("https://funcspec.net/settings#api-keys".into()),
-        ),
+        Err(e) if matches!(e, funcspec_client::Error::Auth(_)) => {
+            let fix = if config.api_key_source() == Some(KeySource::Env) {
+                format!(
+                    "{API_KEY_ENV} holds an invalid key: update it, or `unset {API_KEY_ENV}` and run `funcspec auth login`"
+                )
+            } else {
+                "https://funcspec.net/settings#api-keys".into()
+            };
+            CheckResult::fail("api_key_valid", format!("invalid API key: {e}"), Some(fix))
+        }
         Err(e) => CheckResult::fail(
             "api_key_valid",
             format!("network error: {e}. Check connectivity to funcspec.net"),
             None,
         ),
+    }
+}
+
+/// Report where configuration is read from: the global config file, the
+/// nearest `.funcspec` above `dir`, and any overriding environment variables.
+///
+/// Passes unless the global file is unreadable or `FUNCSPEC_API_KEY` is
+/// shadowing a saved key (a common cause of confusing auth failures).
+fn check_config_sources(
+    global_path: &Path,
+    dir: &Path,
+    env_key_set: bool,
+    env_host: Option<&str>,
+) -> CheckResult {
+    let mut lines = Vec::new();
+    let mut warning = None;
+
+    if global_path.exists() {
+        match Config::load_from_path(global_path) {
+            Ok(config) => {
+                let profiles = if config.profiles.is_empty() {
+                    "no profiles".to_string()
+                } else {
+                    let names: Vec<_> = config.profiles.keys().map(String::as_str).collect();
+                    format!("profiles: {}", names.join(", "))
+                };
+                lines.push(format!(
+                    "global: {} (active: {}; {profiles})",
+                    global_path.display(),
+                    config.active_profile
+                ));
+                if env_key_set
+                    && config
+                        .profiles
+                        .get(&config.active_profile)
+                        .is_some_and(|p| !p.api_key.is_empty())
+                {
+                    warning = Some(format!(
+                        "{API_KEY_ENV} overrides the key saved in profile '{}'",
+                        config.active_profile
+                    ));
+                }
+            }
+            Err(e) => {
+                lines.push(format!(
+                    "global: {} (unreadable: {e:#})",
+                    global_path.display()
+                ));
+                warning = Some("global config could not be parsed".into());
+            }
+        }
+    } else {
+        lines.push(format!("global: {} (not found)", global_path.display()));
+    }
+
+    match LocalConfig::find(dir) {
+        Some(path) => {
+            let detail = match LocalConfig::load_from_path(&path) {
+                Ok(LocalConfig { project: Some(p) }) => format!("project: {p}"),
+                Ok(_) => "no project set".into(),
+                Err(e) => format!("unreadable: {e:#}"),
+            };
+            lines.push(format!("local:  {} ({detail})", path.display()));
+        }
+        None => lines.push(format!(
+            "local:  none ({} not found above {})",
+            LocalConfig::FILE_NAME,
+            dir.display()
+        )),
+    }
+
+    let mut env = Vec::new();
+    if env_key_set {
+        env.push(API_KEY_ENV.to_string());
+    }
+    if let Some(h) = env_host {
+        env.push(format!("{HOST_ENV}={h}"));
+    }
+    if !env.is_empty() {
+        lines.push(format!("env:    {}", env.join(", ")));
+    }
+
+    match warning {
+        Some(w) => {
+            lines.insert(0, w);
+            let mut r = CheckResult::warn("config_sources", lines.join("\n"));
+            if env_key_set {
+                r.fix = Some(format!("unset {API_KEY_ENV} to use the saved profile"));
+            }
+            r
+        }
+        None => CheckResult::pass("config_sources", lines.join("\n")),
     }
 }
 
@@ -657,7 +767,12 @@ fn print_check(result: &CheckResult, no_color: bool, quiet: bool, _verbose: bool
         result.detail.clone()
     };
 
-    eprintln!("  {symbol} {label}  {detail}");
+    // Multi-line details: indent continuation lines under the first.
+    let mut detail_lines = detail.lines();
+    eprintln!("  {symbol} {label}  {}", detail_lines.next().unwrap_or(""));
+    for line in detail_lines {
+        eprintln!("  {:<1} {:<20}  {line}", "", "");
+    }
 
     if let Some(fix) = &result.fix {
         eprintln!("                        → {fix}");
@@ -704,6 +819,74 @@ mod tests {
         assert_eq!(r.status, CheckStatus::Skipped);
         assert_eq!(r.reason.as_deref(), Some("no API key"));
         assert!(r.detail.is_empty());
+    }
+
+    // ── check_config_sources ───────────────────────────────────────────────────
+
+    #[test]
+    fn config_sources_reports_missing_global_and_local() {
+        let dir = temp_dir();
+        let global = dir.path().join("funcspec/config.toml");
+        let r = check_config_sources(&global, dir.path(), false, None);
+        assert_eq!(r.status, CheckStatus::Pass);
+        assert!(r.detail.contains("config.toml (not found)"));
+        assert!(r.detail.contains("local:  none"));
+        assert!(!r.detail.contains("env:"));
+    }
+
+    #[test]
+    fn config_sources_reports_profiles_and_local_project() {
+        let dir = temp_dir();
+        let global = dir.path().join("funcspec/config.toml");
+        std::fs::create_dir_all(global.parent().unwrap()).unwrap();
+        std::fs::write(
+            &global,
+            "active_profile = \"work\"\n[profiles.work]\nhost = \"h\"\napi_key = \"k\"\n",
+        )
+        .unwrap();
+        std::fs::write(dir.path().join(".funcspec"), "project = \"my-proj\"\n").unwrap();
+        let sub = dir.path().join("a/b");
+        std::fs::create_dir_all(&sub).unwrap();
+
+        let r = check_config_sources(&global, &sub, false, Some("https://x"));
+        assert_eq!(r.status, CheckStatus::Pass);
+        assert!(r.detail.contains("active: work; profiles: work"));
+        assert!(r.detail.contains("project: my-proj"));
+        assert!(r.detail.contains("FUNCSPEC_HOST=https://x"));
+    }
+
+    #[test]
+    fn config_sources_warns_when_env_key_shadows_saved_key() {
+        let dir = temp_dir();
+        let global = dir.path().join("config.toml");
+        std::fs::write(
+            &global,
+            "active_profile = \"default\"\n[profiles.default]\nhost = \"h\"\napi_key = \"k\"\n",
+        )
+        .unwrap();
+        let r = check_config_sources(&global, dir.path(), true, None);
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert!(r.detail.starts_with("FUNCSPEC_API_KEY overrides"));
+        assert!(r.fix.unwrap().contains("unset FUNCSPEC_API_KEY"));
+    }
+
+    #[test]
+    fn config_sources_env_key_without_saved_profile_passes() {
+        let dir = temp_dir();
+        let global = dir.path().join("config.toml");
+        let r = check_config_sources(&global, dir.path(), true, None);
+        assert_eq!(r.status, CheckStatus::Pass);
+        assert!(r.detail.contains("env:    FUNCSPEC_API_KEY"));
+    }
+
+    #[test]
+    fn config_sources_warns_on_unparseable_global() {
+        let dir = temp_dir();
+        let global = dir.path().join("config.toml");
+        std::fs::write(&global, "not = [valid").unwrap();
+        let r = check_config_sources(&global, dir.path(), false, None);
+        assert_eq!(r.status, CheckStatus::Warn);
+        assert!(r.detail.contains("unreadable"));
     }
 
     // ── check_funcspec_md ──────────────────────────────────────────────────────
