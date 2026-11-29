@@ -1,4 +1,4 @@
-.PHONY: build test clippy fmt fmt-check release install clean check
+.PHONY: build test clippy fmt fmt-check release install clean check audit release-patch release-minor release-major
 
 # Default target
 all: fmt-check clippy test
@@ -44,6 +44,16 @@ fmt-check:
 
 ## Run fmt-check + clippy + test
 check: fmt-check clippy test
+
+## Cut a release: bump version, run checks, commit, tag, push (asks before pushing).
+## Usage: make release-patch MSG="deps: security updates"   (also release-minor, release-major)
+release-patch release-minor release-major:
+	@test -n "$(MSG)" || { echo 'MSG is required, e.g. make $@ MSG="deps: security updates"'; exit 2; }
+	@scripts/release.sh $(@:release-%=%) "$(MSG)"
+
+## Check Cargo.lock against the RustSec advisory database (needs: cargo install cargo-audit)
+audit:
+	cargo audit
 
 ## Remove build artifacts
 clean:
