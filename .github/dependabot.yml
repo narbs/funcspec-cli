@@ -1,0 +1,36 @@
+version: 2
+updates:
+  # Rust dependencies (workspace root covers all crates).
+  - package-ecosystem: "cargo"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    open-pull-requests-limit: 5
+    labels: ["dependencies", "rust"]
+    commit-message:
+      prefix: "build(deps)"
+    groups:
+      # Security fixes land in one PR, at the latest compatible version.
+      cargo-security:
+        applies-to: security-updates
+        patterns: ["*"]
+      # Routine patch/minor bumps: one PR per week, low-risk to review.
+      cargo-minor-patch:
+        applies-to: version-updates
+        update-types: ["minor", "patch"]
+        patterns: ["*"]
+      # Major bumps stay as individual PRs so breaking changes are isolated.
+
+  # Keep CI/release actions current (they also receive security advisories).
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    labels: ["dependencies", "github-actions"]
+    commit-message:
+      prefix: "ci(deps)"
+    groups:
+      actions:
+        patterns: ["*"]
