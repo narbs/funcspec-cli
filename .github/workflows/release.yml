@@ -41,7 +41,7 @@ jobs:
             use_cross: false
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust stable
         uses: dtolnay/rust-toolchain@stable
@@ -55,7 +55,7 @@ jobs:
           tool: cross
 
       - name: Cache cargo registry
-        uses: actions/cache@v5
+        uses: actions/cache@v6
         with:
           path: |
             ~/.cargo/registry
@@ -157,7 +157,7 @@ jobs:
           echo "ASSET=$ARCHIVE" >> $env:GITHUB_ENV
 
       - name: Upload artifact
-        uses: actions/upload-artifact@v6
+        uses: actions/upload-artifact@v7
         with:
           name: ${{ env.BINARY_NAME }}-${{ matrix.target }}
           path: ${{ env.ASSET }}
@@ -169,10 +169,10 @@ jobs:
     runs-on: ubuntu-latest
 
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@v8
         with:
           path: artifacts
 
@@ -188,7 +188,7 @@ jobs:
           cat checksums.sha256
 
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           name: ${{ steps.version.outputs.VERSION }}
           draft: false
@@ -208,12 +208,12 @@ jobs:
 
     steps:
       - name: Checkout source repo (formula template)
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           path: source
 
       - name: Checkout tap repo
-        uses: actions/checkout@v5
+        uses: actions/checkout@v7
         with:
           repository: narbs/homebrew-funcspec
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}
