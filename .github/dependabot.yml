@@ -15,6 +15,11 @@ updates:
       cargo-security:
         applies-to: security-updates
         patterns: ["*"]
+      # Terminal UI crates share `console`; update them together (incl. majors)
+      # so the binary never carries two console versions.
+      cargo-terminal-ui:
+        applies-to: version-updates
+        patterns: ["console", "dialoguer", "indicatif"]
       # Routine patch/minor bumps: one PR per week, low-risk to review.
       cargo-minor-patch:
         applies-to: version-updates
