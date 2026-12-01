@@ -644,7 +644,7 @@ mod tests {
             .map(|k| format!("cmd.upgrade.{k}"))
             .chain(MSG.iter().map(|k| format!("cmd.upgrade.msg.{k}")));
         for key in keys {
-            for &locale in &locales {
+            for locale in &locales {
                 let s = t!(
                     &key,
                     locale = locale,
