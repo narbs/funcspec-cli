@@ -3,7 +3,7 @@ members = ["crates/funcspec-client", "crates/funcspec-cli"]
 resolver = "2"
 
 [workspace.package]
-version = "0.2.57"
+version = "0.2.58"
 edition = "2024"
 authors = ["Christian Clare <narbs@narbs.net>"]
 license = "MIT"
@@ -12,7 +12,7 @@ homepage = "https://funcspec.net"
 
 [workspace.dependencies]
 # Internal. The version must match [workspace.package] version (scripts/release.sh bumps both).
-funcspec-client = { path = "crates/funcspec-client", version = "=0.2.57" }
+funcspec-client = { path = "crates/funcspec-client", version = "=0.2.58" }
 
 # HTTP & serialization
 reqwest = { version = "0.12", features = ["json", "multipart", "rustls-tls"], default-features = false }
