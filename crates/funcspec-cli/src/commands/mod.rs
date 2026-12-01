@@ -15,6 +15,7 @@ pub mod runs;
 pub mod search;
 pub mod snapshots;
 pub mod stats;
+pub mod upgrade;
 pub mod usage;
 pub mod version;
 pub mod view;

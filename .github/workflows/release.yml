@@ -199,6 +199,38 @@ jobs:
             artifacts/**/*.zip
             checksums.sha256
 
+  crates:
+    name: Publish to crates.io
+    needs: release
+    runs-on: ubuntu-latest
+    # Skip pre-releases (tags containing "-", e.g. v0.3.0-rc1).
+    if: ${{ !contains(github.ref_name, '-') }}
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Publish funcspec-client, then funcspec-cli
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ secrets.CARGO_REGISTRY_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          VERSION="${GITHUB_REF_NAME#v}"
+          # funcspec-cli depends on the exact funcspec-client version, so the
+          # client goes first. Skip a crate already published at this version
+          # so a re-run of this job is safe.
+          for crate in funcspec-client funcspec-cli; do
+            if curl -fs -o /dev/null -A "funcspec-cli-release-workflow" \
+                "https://crates.io/api/v1/crates/${crate}/${VERSION}"; then
+              echo "${crate} ${VERSION} is already on crates.io; skipping"
+            else
+              cargo publish -p "$crate" --locked
+            fi
+          done
+
   homebrew:
     name: Update Homebrew tap
     needs: release

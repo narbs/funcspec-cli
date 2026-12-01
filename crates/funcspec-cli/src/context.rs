@@ -23,6 +23,11 @@ pub fn set_timeout_override(timeout_secs: Option<u64>) {
     let _ = TIMEOUT_OVERRIDE.set(timeout_secs);
 }
 
+/// The --timeout override, if one was given.
+pub fn timeout_override() -> Option<u64> {
+    TIMEOUT_OVERRIDE.get().copied().flatten()
+}
+
 /// Set the global profile override from the --profile flag (call once at startup).
 pub fn set_profile_override(profile: Option<String>) {
     let _ = PROFILE_OVERRIDE.set(profile);

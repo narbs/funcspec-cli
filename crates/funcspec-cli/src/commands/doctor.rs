@@ -2,10 +2,9 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use anyhow::Result;
-use chrono::{DateTime, Utc};
 use console::style;
 use rust_i18n::t;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 
 use crate::config::{API_KEY_ENV, Config, HOST_ENV, KeySource, LocalConfig, env_api_key};
 use crate::context::resolve_project_slug;
@@ -19,10 +18,6 @@ const LLM_CONFIG_FILES: &[&str] = &[
     ".cursorrules",
     ".cursor/rules",
 ];
-
-const GITHUB_RELEASES_URL: &str = "https://api.github.com/repos/narbs/funcspec-cli/releases/latest";
-
-const VERSION_CACHE_FILE: &str = "version_cache.json";
 
 /// Arguments for `funcspec doctor`.
 pub struct DoctorArgs {
@@ -291,106 +286,38 @@ pub async fn run(args: DoctorArgs) -> Result<()> {
 // ── Individual checks ─────────────────────────────────────────────────────────
 
 async fn check_cli_version(timeout_secs: u64, verbose: bool) -> CheckResult {
-    let current = env!("CARGO_PKG_VERSION");
+    let current = crate::update_check::current_version();
 
-    // Try cache first
-    if let Some(cached) = load_version_cache(current) {
+    if let Some(cached) = crate::update_check::fresh_cached_latest() {
         if verbose {
             eprintln!("  [version cache hit]");
         }
         return version_result(current, &cached);
     }
 
-    // Fetch from GitHub
-    let client = reqwest::Client::new();
-    let result = client
-        .get(GITHUB_RELEASES_URL)
-        .header(
-            "User-Agent",
-            format!("funcspec-cli/{}", env!("CARGO_PKG_VERSION")),
-        )
-        .timeout(Duration::from_secs(timeout_secs))
-        .send()
-        .await;
-
-    match result {
-        Ok(resp) if resp.status().is_success() => {
-            let json: serde_json::Value = match resp.json().await {
-                Ok(j) => j,
-                Err(_) => {
-                    return CheckResult::warn(
-                        "cli_version",
-                        format!("v{current} (could not parse GitHub response)"),
-                    );
-                }
-            };
-            let tag = json
-                .get("tag_name")
-                .and_then(|t| t.as_str())
-                .unwrap_or("")
-                .trim_start_matches('v')
-                .to_string();
-
-            save_version_cache(current, &tag);
-            version_result(current, &tag)
+    match crate::update_check::fetch_latest(Duration::from_secs(timeout_secs)).await {
+        Ok(latest) => version_result(current, &latest),
+        Err(e) => {
+            if verbose {
+                eprintln!("  [version check failed: {e:#}]");
+            }
+            CheckResult::warn(
+                "cli_version",
+                format!("v{current} (could not reach GitHub, version check skipped)"),
+            )
         }
-        _ => CheckResult::warn(
-            "cli_version",
-            format!("v{current} (could not reach GitHub, version check skipped)"),
-        ),
     }
 }
 
 fn version_result(current: &str, latest: &str) -> CheckResult {
-    if latest.is_empty() || latest == current {
-        CheckResult::pass("cli_version", format!("v{current} (latest)"))
-    } else {
+    if crate::update_check::is_newer(latest, current) {
         CheckResult::fail(
             "cli_version",
             format!("v{current} (latest: v{latest})"),
-            Some("curl -fsSL https://funcspec.net/install.sh | bash".into()),
+            Some("funcspec upgrade".into()),
         )
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-struct VersionCache {
-    latest: String,
-    checked_at: DateTime<Utc>,
-    cli_version: String,
-}
-
-fn version_cache_path() -> Option<std::path::PathBuf> {
-    Config::config_path()
-        .ok()?
-        .parent()
-        .map(|p| p.join(VERSION_CACHE_FILE))
-}
-
-fn load_version_cache(current_version: &str) -> Option<String> {
-    let path = version_cache_path()?;
-    let data = std::fs::read_to_string(&path).ok()?;
-    let cache: VersionCache = serde_json::from_str(&data).ok()?;
-
-    // Cache is valid if: within 24h AND was written by same CLI version
-    let age = Utc::now() - cache.checked_at;
-    if cache.cli_version != current_version || age.num_hours() >= 24 {
-        return None;
-    }
-    Some(cache.latest)
-}
-
-fn save_version_cache(current_version: &str, latest: &str) {
-    let Some(path) = version_cache_path() else {
-        return;
-    };
-    let cache = VersionCache {
-        latest: latest.to_string(),
-        checked_at: Utc::now(),
-        cli_version: current_version.to_string(),
-    };
-    if let Ok(data) = serde_json::to_string(&cache) {
-        let _ = std::fs::write(&path, data);
+    } else {
+        CheckResult::pass("cli_version", format!("v{current} (latest)"))
     }
 }
 
@@ -1017,16 +944,14 @@ mod tests {
     }
 
     #[test]
-    fn version_cache_roundtrip() {
-        // Verify cache struct serializes and deserializes cleanly
-        let cache = VersionCache {
-            latest: "0.3.0".into(),
-            checked_at: chrono::Utc::now(),
-            cli_version: "0.2.4".into(),
-        };
-        let json = serde_json::to_string(&cache).unwrap();
-        let back: VersionCache = serde_json::from_str(&json).unwrap();
-        assert_eq!(back.latest, "0.3.0");
-        assert_eq!(back.cli_version, "0.2.4");
+    fn version_result_uses_semver_not_equality() {
+        assert_eq!(version_result("0.2.9", "0.2.10").status, CheckStatus::Fail);
+        // A local build ahead of the latest release is not "outdated".
+        assert_eq!(version_result("0.2.56", "0.2.55").status, CheckStatus::Pass);
+        assert_eq!(version_result("0.2.55", "0.2.55").status, CheckStatus::Pass);
+        assert_eq!(
+            version_result("0.2.9", "0.2.10").fix.as_deref(),
+            Some("funcspec upgrade")
+        );
     }
 }
