@@ -26,7 +26,7 @@ clap_complete = "4"
 
 # Config
 toml = "1.2"
-dirs = "6"
+dirs = "7"
 
 # Output formatting
 comfy-table = "8"
