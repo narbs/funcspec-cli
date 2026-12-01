@@ -33,7 +33,7 @@ comfy-table = "7"
 colored = "3"
 console = "0.16"
 indicatif = "0.18"
-similar = "2"
+similar = "3"
 terminal_size = "0.4"
 csv = "1"
 
