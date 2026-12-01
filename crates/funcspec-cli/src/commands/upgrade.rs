@@ -14,6 +14,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use colored::Colorize;
+use rust_i18n::t;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
@@ -33,12 +34,13 @@ pub enum Method {
 }
 
 impl Method {
-    fn label(self) -> &'static str {
+    fn label(self) -> String {
         match self {
-            Method::Brew => "Homebrew",
-            Method::Cargo => "cargo",
-            Method::Script => "install script / standalone binary",
+            Method::Brew => t!("cmd.upgrade.msg.method_brew"),
+            Method::Cargo => t!("cmd.upgrade.msg.method_cargo"),
+            Method::Script => t!("cmd.upgrade.msg.method_script"),
         }
+        .to_string()
     }
 }
 
@@ -56,64 +58,57 @@ pub fn build_command() -> clap::Command {
     use clap::{Arg, ArgAction, ArgGroup};
     clap::Command::new("upgrade")
         .visible_alias("self-update")
-        .about("Upgrade funcspec to the latest release (via Homebrew, cargo or a direct download)")
-        .long_about(
-            "Upgrade funcspec to the latest release.\n\n\
-             The install method is detected from where the running binary lives:\n  \
-             Homebrew  → brew upgrade narbs/funcspec/funcspec\n  \
-             cargo     → cargo install funcspec-cli --locked --force\n  \
-             otherwise → download the release archive, verify its SHA256, replace this binary\n\n\
-             Use --brew / --cargo / --script to override the detected method.",
-        )
+        .about(t!("cmd.upgrade.about").to_string())
+        .long_about(t!("cmd.upgrade.long_about").to_string())
         .arg(
             Arg::new("check")
                 .long("check")
                 .action(ArgAction::SetTrue)
-                .help("Only report whether a newer version exists (exit code 1 if one does)"),
+                .help(t!("cmd.upgrade.check").to_string()),
         )
         .arg(
             Arg::new("yes")
                 .long("yes")
                 .short('y')
                 .action(ArgAction::SetTrue)
-                .help("Upgrade without asking for confirmation"),
+                .help(t!("cmd.upgrade.yes").to_string()),
         )
         .arg(
             Arg::new("force")
                 .long("force")
                 .action(ArgAction::SetTrue)
-                .help("Reinstall even if already on the target version"),
+                .help(t!("cmd.upgrade.force").to_string()),
         )
         .arg(
             Arg::new("to")
                 .long("to")
                 .value_name("VERSION")
-                .help("Install a specific version, e.g. 0.2.54 (cargo and script methods only)"),
+                .help(t!("cmd.upgrade.to").to_string()),
         )
         .arg(
             Arg::new("brew")
                 .long("brew")
                 .action(ArgAction::SetTrue)
-                .help("Upgrade with Homebrew"),
+                .help(t!("cmd.upgrade.brew").to_string()),
         )
         .arg(
             Arg::new("cargo")
                 .long("cargo")
                 .action(ArgAction::SetTrue)
-                .help("Upgrade with cargo install (from crates.io)"),
+                .help(t!("cmd.upgrade.cargo").to_string()),
         )
         .arg(
             Arg::new("script")
                 .long("script")
                 .action(ArgAction::SetTrue)
-                .help("Download the release binary and replace this one in place"),
+                .help(t!("cmd.upgrade.script").to_string()),
         )
         .group(ArgGroup::new("method").args(["brew", "cargo", "script"]))
         .arg(
             Arg::new("json")
                 .long("json")
                 .action(ArgAction::SetTrue)
-                .help("Output as JSON"),
+                .help(t!("cmd.upgrade.json").to_string()),
         )
 }
 
@@ -163,12 +158,10 @@ pub async fn run(args: UpgradeArgs, format: crate::output::OutputFormat) -> Resu
 
     if let Some(to) = &args.to {
         if Version::parse(to).is_none() {
-            bail!("--to {to:?} is not a version (expected e.g. 0.2.54)");
+            bail!("{}", t!("cmd.upgrade.msg.invalid_to", to = to));
         }
         if method == Method::Brew {
-            bail!(
-                "Homebrew can only install the latest version; drop --to or use --script / --cargo"
-            );
+            bail!("{}", t!("cmd.upgrade.msg.brew_no_to"));
         }
     }
 
@@ -204,12 +197,15 @@ pub async fn run(args: UpgradeArgs, format: crate::output::OutputFormat) -> Resu
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else if update_available {
             println!(
-                "funcspec {} is available (you have {}). Run `funcspec upgrade` to install it.",
-                target.green().bold(),
-                current
+                "{}",
+                t!(
+                    "cmd.upgrade.msg.available",
+                    latest = target.green().bold(),
+                    current = current
+                )
             );
         } else {
-            println!("funcspec {current} is up to date.");
+            println!("{}", t!("cmd.upgrade.msg.up_to_date", current = current));
         }
         if update_available {
             std::process::exit(1);
@@ -222,9 +218,12 @@ pub async fn run(args: UpgradeArgs, format: crate::output::OutputFormat) -> Resu
         if json {
             println!("{}", serde_json::to_string_pretty(&report)?);
         } else {
-            println!("funcspec {current} is already up to date.");
+            println!(
+                "{}",
+                t!("cmd.upgrade.msg.already_up_to_date", current = current)
+            );
             if is_newer(current, &target) {
-                println!("(This build is newer than the latest release {target}.)");
+                println!("{}", t!("cmd.upgrade.msg.ahead", latest = target));
             }
         }
         return Ok(());
@@ -236,18 +235,19 @@ pub async fn run(args: UpgradeArgs, format: crate::output::OutputFormat) -> Resu
         Method::Cargo => cargo_args(args.to.as_deref())
             .iter()
             .fold("cargo".to_string(), |acc, a| acc + " " + a),
-        Method::Script => format!(
-            "download {} and replace {}",
-            asset_name(&target, BUILD_TARGET),
-            exe.display()
-        ),
+        Method::Script => t!(
+            "cmd.upgrade.msg.plan_download",
+            asset = asset_name(&target, BUILD_TARGET),
+            path = exe.display()
+        )
+        .to_string(),
     };
-    let verb = if is_newer(current, &target) {
-        "downgrade"
+    let confirm_prompt = if is_newer(current, &target) {
+        t!("cmd.upgrade.msg.confirm_downgrade")
     } else if differs {
-        "upgrade"
+        t!("cmd.upgrade.msg.confirm_upgrade")
     } else {
-        "reinstall"
+        t!("cmd.upgrade.msg.confirm_reinstall")
     };
     let say = |s: String| {
         if json {
@@ -257,32 +257,35 @@ pub async fn run(args: UpgradeArgs, format: crate::output::OutputFormat) -> Resu
         }
     };
     say(format!("funcspec {} → {}", current, target.green().bold()));
-    say(format!(
-        "Installed via: {} ({})",
-        detected.label(),
-        exe.display()
-    ));
+    say(t!(
+        "cmd.upgrade.msg.installed_via",
+        method = detected.label(),
+        path = exe.display()
+    )
+    .to_string());
     if method != detected {
         eprintln!(
-            "{} this copy was installed via {}, but you asked for {}. That can leave two \
-             copies of funcspec installed; whichever is first on PATH wins.",
+            "{} {}",
             "warning:".yellow().bold(),
-            detected.label(),
-            method.label()
+            t!(
+                "cmd.upgrade.msg.mismatch",
+                detected = detected.label(),
+                method = method.label()
+            )
         );
     }
-    say(format!("Will run: {action}"));
+    say(t!("cmd.upgrade.msg.will_run", action = action).to_string());
 
     if !args.yes {
         if !std::io::stdin().is_terminal() {
-            bail!("not running interactively; re-run with --yes to {verb}");
+            bail!("{}", t!("cmd.upgrade.msg.need_yes"));
         }
         let ok = dialoguer::Confirm::new()
-            .with_prompt(format!("Proceed with {verb}?"))
+            .with_prompt(confirm_prompt.to_string())
             .default(true)
             .interact()?;
         if !ok {
-            say("Cancelled.".to_string());
+            say(t!("cmd.upgrade.msg.cancelled").to_string());
             return Ok(());
         }
     }
@@ -302,7 +305,11 @@ pub async fn run(args: UpgradeArgs, format: crate::output::OutputFormat) -> Resu
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
-        println!("{} funcspec {target} installed.", "✓".green().bold());
+        println!(
+            "{} {}",
+            "✓".green().bold(),
+            t!("cmd.upgrade.msg.installed", version = target)
+        );
     }
     Ok(())
 }
@@ -360,13 +367,23 @@ fn run_tool(program: &str, args: &[&str], json: bool) -> Result<()> {
     }
     let status = cmd.status().map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
-            anyhow::anyhow!("`{program}` was not found on PATH")
+            anyhow::anyhow!(
+                "{}",
+                t!("cmd.upgrade.msg.tool_not_found", program = program)
+            )
         } else {
             anyhow::anyhow!("failed to run {program}: {e}")
         }
     })?;
     if !status.success() {
-        bail!("`{program} {}` failed ({status})", args.join(" "));
+        bail!(
+            "{}",
+            t!(
+                "cmd.upgrade.msg.tool_failed",
+                command = format!("{program} {}", args.join(" ")),
+                status = status
+            )
+        );
     }
     Ok(())
 }
@@ -453,7 +470,7 @@ async fn script_upgrade(exe: &Path, version: &str, timeout: u64, json: bool) -> 
     let spinner = (!json && std::io::stderr().is_terminal()).then(|| {
         let pb = indicatif::ProgressBar::new_spinner();
         pb.enable_steady_tick(Duration::from_millis(100));
-        pb.set_message(format!("Downloading {asset}…"));
+        pb.set_message(t!("cmd.upgrade.msg.downloading", asset = asset).to_string());
         pb
     });
     let result = async {
@@ -463,7 +480,12 @@ async fn script_upgrade(exe: &Path, version: &str, timeout: u64, json: bool) -> 
         let archive = download(&client, &format!("{base}/{asset}"))
             .await
             .with_context(|| {
-                format!("no release download for this platform ({BUILD_TARGET}) in v{version}")
+                t!(
+                    "cmd.upgrade.msg.no_platform_asset",
+                    target = BUILD_TARGET,
+                    version = version
+                )
+                .to_string()
             })?;
         Ok::<_, anyhow::Error>((checksums, archive))
     }
@@ -474,10 +496,18 @@ async fn script_upgrade(exe: &Path, version: &str, timeout: u64, json: bool) -> 
     let (checksums, archive) = result?;
 
     let expected = find_checksum(&checksums, &asset)
-        .with_context(|| format!("checksums.sha256 has no entry for {asset}"))?;
+        .with_context(|| t!("cmd.upgrade.msg.checksum_missing", asset = asset).to_string())?;
     let actual = format!("{:x}", Sha256::digest(&archive));
     if !expected.eq_ignore_ascii_case(&actual) {
-        bail!("checksum mismatch for {asset}: expected {expected}, got {actual}");
+        bail!(
+            "{}",
+            t!(
+                "cmd.upgrade.msg.checksum_mismatch",
+                asset = asset,
+                expected = expected,
+                actual = actual
+            )
+        );
     }
 
     let tmp = tempfile::tempdir()?;
@@ -486,7 +516,14 @@ async fn script_upgrade(exe: &Path, version: &str, timeout: u64, json: bool) -> 
     extract(&archive_path, tmp.path())?;
     let new_bin = tmp.path().join(binary_name());
     if !new_bin.is_file() {
-        bail!("{asset} did not contain {}", binary_name());
+        bail!(
+            "{}",
+            t!(
+                "cmd.upgrade.msg.archive_missing_binary",
+                asset = asset,
+                binary = binary_name()
+            )
+        );
     }
     #[cfg(unix)]
     {
@@ -531,11 +568,18 @@ fn ensure_writable(dir: &Path, exe: &Path) -> Result<()> {
         Ok(_) => Ok(()),
         Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
             let hint = if cfg!(windows) {
-                "re-run from an elevated (Administrator) terminal".to_string()
+                t!("cmd.upgrade.msg.hint_admin").to_string()
             } else {
-                format!("re-run with sudo: sudo {} upgrade", exe.display())
+                t!("cmd.upgrade.msg.hint_sudo", exe = exe.display()).to_string()
             };
-            bail!("no permission to write to {}; {hint}", dir.display())
+            bail!(
+                "{}",
+                t!(
+                    "cmd.upgrade.msg.no_permission",
+                    dir = dir.display(),
+                    hint = hint
+                )
+            )
         }
         Err(e) => Err(e).with_context(|| format!("cannot write to {}", dir.display())),
     }
@@ -544,6 +588,98 @@ fn ensure_writable(dir: &Path, exe: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Every upgrade string must exist in every shipped locale (not merely
+    /// fall back to English), with all placeholders substituted.
+    #[test]
+    fn upgrade_strings_translated_in_every_locale() {
+        const HELP: &[&str] = &[
+            "about",
+            "long_about",
+            "check",
+            "yes",
+            "force",
+            "to",
+            "brew",
+            "cargo",
+            "script",
+            "json",
+        ];
+        const MSG: &[&str] = &[
+            "method_brew",
+            "method_cargo",
+            "method_script",
+            "invalid_to",
+            "brew_no_to",
+            "available",
+            "up_to_date",
+            "already_up_to_date",
+            "ahead",
+            "plan_download",
+            "installed_via",
+            "mismatch",
+            "will_run",
+            "confirm_upgrade",
+            "confirm_downgrade",
+            "confirm_reinstall",
+            "need_yes",
+            "cancelled",
+            "downloading",
+            "installed",
+            "tool_not_found",
+            "tool_failed",
+            "no_platform_asset",
+            "checksum_missing",
+            "checksum_mismatch",
+            "archive_missing_binary",
+            "no_permission",
+            "hint_sudo",
+            "hint_admin",
+            "notice",
+        ];
+        let locales = rust_i18n::available_locales!();
+        assert_eq!(locales.len(), 10, "expected 10 locales, got {locales:?}");
+        let keys = HELP
+            .iter()
+            .map(|k| format!("cmd.upgrade.{k}"))
+            .chain(MSG.iter().map(|k| format!("cmd.upgrade.msg.{k}")));
+        for key in keys {
+            for &locale in &locales {
+                let s = t!(
+                    &key,
+                    locale = locale,
+                    to = "X",
+                    latest = "X",
+                    current = "X",
+                    asset = "X",
+                    path = "X",
+                    method = "X",
+                    detected = "X",
+                    action = "X",
+                    version = "X",
+                    program = "X",
+                    command = "X",
+                    status = "X",
+                    target = "X",
+                    expected = "X",
+                    actual = "X",
+                    binary = "X",
+                    dir = "X",
+                    hint = "X",
+                    exe = "X"
+                );
+                // Ask the backend directly: t! would fall back to English.
+                assert!(
+                    crate::_RUST_I18N_BACKEND.translate(locale, &key).is_some(),
+                    "{locale}: missing {key}"
+                );
+                assert!(
+                    !s.contains("%{"),
+                    "{locale}: unfilled placeholder in {key}: {s}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn detects_homebrew_paths() {

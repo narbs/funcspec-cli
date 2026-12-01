@@ -229,11 +229,14 @@ pub fn take_notice() -> Option<String> {
     }
     cache.notified_at = Some(now);
     save_cache(&cache);
-    Some(format!(
-        "funcspec {} is available (you have {}) — run `funcspec upgrade`",
-        cache.latest,
-        current_version()
-    ))
+    Some(
+        rust_i18n::t!(
+            "cmd.upgrade.msg.notice",
+            latest = cache.latest,
+            current = current_version()
+        )
+        .to_string(),
+    )
 }
 
 #[cfg(test)]
