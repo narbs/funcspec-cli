@@ -2,6 +2,7 @@ use funcspec_cli::cli::build_cli;
 use funcspec_cli::commands;
 use funcspec_cli::context;
 use funcspec_cli::output::OutputFormat;
+use funcspec_cli::update_check;
 
 use anyhow::Result;
 use colored::Colorize;
@@ -50,10 +51,33 @@ async fn main() {
     let profile = matches.get_one::<String>("profile").cloned();
     context::set_profile_override(profile);
 
+    // Passive "new version available" notice: refresh the 24h cache in the
+    // background while the command runs, then print one line to stderr.
+    let notice = wants_update_notice(&matches, format)
+        .then(|| tokio::spawn(update_check::refresh_cache_quietly()));
+
     if let Err(err) = run(matches, format).await {
         eprintln!("{} {err:#}", "error:".red().bold());
         std::process::exit(1);
     }
+
+    if let Some(task) = notice {
+        // Don't hold up a finished command for long waiting on GitHub.
+        let _ = tokio::time::timeout(std::time::Duration::from_millis(500), task).await;
+        if let Some(line) = update_check::take_notice() {
+            eprintln!("{}", line.dimmed());
+        }
+    }
+}
+
+/// The notice is for people at a terminal: never for JSON output, pipes,
+/// CI, or commands that already deal with versions themselves.
+fn wants_update_notice(matches: &clap::ArgMatches, format: OutputFormat) -> bool {
+    let skip = matches!(
+        matches.subcommand_name(),
+        None | Some("upgrade" | "doctor" | "completion" | "help")
+    );
+    !skip && !matches!(format.resolve(), OutputFormat::Json) && update_check::notice_enabled()
 }
 
 async fn run(matches: clap::ArgMatches, format: OutputFormat) -> Result<()> {
@@ -105,6 +129,10 @@ async fn run(matches: clap::ArgMatches, format: OutputFormat) -> Result<()> {
             commands::view::run(args).await
         }
         Some(("version", sub)) => commands::version::dispatch(sub, format).await,
+        Some(("upgrade", sub)) => {
+            let args = commands::upgrade::from_arg_matches(sub);
+            commands::upgrade::run(args, format).await
+        }
         Some(("completion", sub)) => {
             let shell = sub
                 .get_one::<clap_complete::Shell>("shell")

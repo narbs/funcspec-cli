@@ -30,11 +30,31 @@ Pre-built binaries for all platforms are available on the [GitHub Releases](http
 |---------------------|----------------------------------------------------------------|
 | Linux x86_64        | `funcspec-<version>-x86_64-unknown-linux-musl.tar.gz`         |
 | Linux ARM64         | `funcspec-<version>-aarch64-unknown-linux-gnu.tar.gz`          |
-| macOS Intel         | `funcspec-<version>-x86_64-apple-darwin.tar.gz`               |
-| macOS Apple Silicon | `funcspec-<version>-aarch64-apple-darwin.tar.gz`              |
+| macOS Intel         | `funcspec-<version>-x86_64-apple-darwin.zip`                  |
+| macOS Apple Silicon | `funcspec-<version>-aarch64-apple-darwin.zip`                 |
 | Windows x86_64      | `funcspec-<version>-x86_64-pc-windows-msvc.zip`               |
 
 SHA256 checksums are provided in `checksums.sha256` on each release.
+
+### Upgrading
+
+```sh
+funcspec upgrade            # detect how funcspec was installed, confirm, upgrade
+funcspec upgrade --check    # just report; exits 1 if a newer version exists
+funcspec upgrade --yes      # no prompt (required when not run from a terminal)
+```
+
+`upgrade` (alias `self-update`) uses the method funcspec was installed with:
+Homebrew installs run `brew upgrade narbs/funcspec/funcspec`, cargo installs run
+`cargo install funcspec-cli --locked --force`, and anything else (the install
+script, a manual download, Windows) downloads the release archive for your
+platform, verifies its SHA256 and replaces the binary in place. Override the
+detected method with `--brew`, `--cargo` or `--script`. `--to <version>` installs
+a specific version (cargo and script only), and `--force` reinstalls the current one.
+
+When a newer release is out, funcspec prints a one-line reminder on stderr (at
+most once a day, only in an interactive terminal). Set
+`FUNCSPEC_NO_UPDATE_CHECK=1` to turn it off; it is also off when `CI` is set.
 
 ## Quick start
 

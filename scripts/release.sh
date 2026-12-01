@@ -38,7 +38,13 @@ tag="v$next"
 git rev-parse -q --verify "refs/tags/$tag" >/dev/null && { echo "error: tag $tag already exists" >&2; exit 1; }
 
 echo "Releasing $current -> $next"
-sed -i.bak -E "s/^version = \"$current\"$/version = \"$next\"/" Cargo.toml && rm -f Cargo.toml.bak
+sed -i.bak -E \
+  -e "s/^version = \"$current\"$/version = \"$next\"/" \
+  -e "s/^(funcspec-client = \{.*version = \"=)$current(\".*)$/\1$next\2/" \
+  Cargo.toml && rm -f Cargo.toml.bak
+# funcspec-cli pins funcspec-client to the exact same version for crates.io.
+grep -qE "^funcspec-client = \{.*version = \"=$next\"" Cargo.toml \
+  || { echo "error: failed to bump the funcspec-client version in Cargo.toml" >&2; exit 1; }
 
 # Refresh Cargo.lock and make sure everything still passes before tagging.
 make check

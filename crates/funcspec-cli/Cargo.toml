@@ -9,13 +9,15 @@ repository.workspace = true
 homepage.workspace = true
 keywords = ["funcspec", "cli", "api", "productivity"]
 categories = ["command-line-utilities", "web-programming::http-client"]
+readme = "../../README.md"
+build = "build.rs"
 
 [[bin]]
 name = "funcspec"
 path = "src/main.rs"
 
 [dependencies]
-funcspec-client = { path = "../funcspec-client" }
+funcspec-client = { workspace = true }
 clap = { workspace = true }
 clap_complete = { workspace = true }
 tokio = { workspace = true }
@@ -40,6 +42,8 @@ open = { workspace = true }
 dialoguer = "0.12"
 rpassword = "7"
 rust-i18n = { workspace = true }
+sha2 = "0.10"
+self-replace = "1"
 
 [dev-dependencies]
 assert_cmd = "2"

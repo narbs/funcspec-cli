@@ -45,3 +45,28 @@ jobs:
 
       - name: Run tests
         run: cargo test --all
+
+  package:
+    name: crates.io package check
+    runs-on: ubuntu-latest
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo registry
+        uses: actions/cache@v6
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+          key: ${{ runner.os }}-package-${{ hashFiles('**/Cargo.lock') }}
+          restore-keys: |
+            ${{ runner.os }}-package-
+
+      # Packages and builds both crates against each other as crates.io would
+      # see them, without uploading.
+      - name: cargo publish --dry-run
+        run: cargo publish --workspace --dry-run --locked
