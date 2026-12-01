@@ -45,6 +45,9 @@ rust-i18n = { workspace = true }
 sha2 = "0.10"
 self-replace = "1"
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 assert_cmd = "2"
 predicates = "3"

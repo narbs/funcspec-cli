@@ -10,6 +10,8 @@ use tracing_subscriber::{EnvFilter, fmt, prelude::*};
 
 #[tokio::main]
 async fn main() {
+    reset_sigpipe();
+
     // Initialise locale: FUNCSPEC_LANG > LANG > "en"
     let raw_locale = std::env::var("FUNCSPEC_LANG")
         .or_else(|_| std::env::var("LANG"))
@@ -148,3 +150,20 @@ async fn run(matches: clap::ArgMatches, format: OutputFormat) -> Result<()> {
         }
     }
 }
+
+/// Restore the default SIGPIPE disposition so that writing to a closed pipe
+/// (e.g. `funcspec version | head -1`) terminates the process quietly, like
+/// other Unix tools, instead of making `println!` panic with "Broken pipe".
+/// The Rust runtime ignores SIGPIPE by default, and with `panic = "abort"` in
+/// the release profile that panic becomes a SIGABRT core dump.
+#[cfg(unix)]
+fn reset_sigpipe() {
+    // SAFETY: SIG_DFL is a valid disposition for SIGPIPE, and this runs at the
+    // start of main before any output is written.
+    unsafe {
+        libc::signal(libc::SIGPIPE, libc::SIG_DFL);
+    }
+}
+
+#[cfg(not(unix))]
+fn reset_sigpipe() {}

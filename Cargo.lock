@@ -657,6 +657,7 @@ dependencies = [
  "dirs",
  "funcspec-client",
  "indicatif",
+ "libc",
  "open",
  "predicates",
  "reqwest",
