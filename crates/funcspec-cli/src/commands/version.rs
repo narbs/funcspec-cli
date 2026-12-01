@@ -657,13 +657,21 @@ fn print_version_show(v: &ReleaseVersion, json: bool) {
 }
 const PKG_NAME: &str = env!("CARGO_PKG_NAME");
 
+/// Build-time details recorded by build.rs.
+const GIT_COMMIT: &str = env!("FUNCSPEC_GIT_COMMIT");
+const BUILD_DATE: &str = env!("FUNCSPEC_BUILD_DATE");
+const RUSTC_VERSION: &str = env!("FUNCSPEC_RUSTC_VERSION");
+const TARGET: &str = env!("FUNCSPEC_TARGET");
+
 pub fn run() -> Result<()> {
     println!("{PKG_NAME} {VERSION}");
-    println!("Build: Rust {}", rustc_version());
+    println!("Commit: {GIT_COMMIT} (built {BUILD_DATE})");
+    println!("Rust:   {RUSTC_VERSION}");
+    println!("Target: {TARGET}");
     if let Some(host) = configured_host() {
-        println!("Host:  {host}");
+        println!("Host:   {host}");
     } else {
-        println!("Host:  (not configured — run `funcspec auth login`)");
+        println!("Host:   (not configured — run `funcspec auth login`)");
     }
     Ok(())
 }
@@ -680,13 +688,6 @@ fn configured_host() -> Option<String> {
         .map(|p| p.host)
 }
 
-fn rustc_version() -> String {
-    // Captured at build time via RUSTC_VERSION env var, if set
-    option_env!("RUSTC_VERSION")
-        .unwrap_or("unknown")
-        .to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -698,6 +699,17 @@ mod tests {
         // Should look like major.minor.patch
         let parts: Vec<&str> = VERSION.split('.').collect();
         assert_eq!(parts.len(), 3);
+    }
+
+    #[test]
+    fn build_info_is_embedded() {
+        // build.rs always sets these; "unknown" only if the tool is missing.
+        let date: Vec<&str> = BUILD_DATE.split('-').collect();
+        assert_eq!(date.len(), 3, "BUILD_DATE {BUILD_DATE:?}");
+        assert_eq!(date[0].len(), 4);
+        assert!(!GIT_COMMIT.is_empty());
+        assert!(RUSTC_VERSION.split('.').count() >= 3, "{RUSTC_VERSION:?}");
+        assert!(!TARGET.is_empty());
     }
 
     #[test]

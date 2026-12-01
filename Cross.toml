@@ -1,0 +1,4 @@
+# `cross` builds run in a container that may have no usable git checkout, so
+# pass through what build.rs needs to record the commit and build date.
+[build.env]
+passthrough = ["GITHUB_SHA", "FUNCSPEC_BUILD_COMMIT", "SOURCE_DATE_EPOCH"]
