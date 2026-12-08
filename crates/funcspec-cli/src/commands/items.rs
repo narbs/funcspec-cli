@@ -104,6 +104,36 @@ pub enum ItemsCmd {
         cost: Option<f64>,
         instruction_version: Option<u32>,
     },
+    Comments(CommentsCmd),
+}
+
+pub enum CommentsCmd {
+    List {
+        item: String,
+        json: bool,
+    },
+    Add {
+        item: String,
+        body: Option<String>,
+    },
+    Edit {
+        item: String,
+        id: u64,
+        body: Option<String>,
+    },
+    Resolve {
+        item: String,
+        id: u64,
+    },
+    Reopen {
+        item: String,
+        id: u64,
+    },
+    Rm {
+        item: String,
+        id: u64,
+        yes: bool,
+    },
 }
 
 pub fn build_command() -> clap::Command {
@@ -548,6 +578,93 @@ pub fn build_command() -> clap::Command {
                         .help("Output the per-leg result as JSON"),
                 ),
         )
+        .subcommand(
+            clap::Command::new("comments")
+                .about("Read and manage spec-item comments (conversations)")
+                .subcommand_required(true)
+                .arg_required_else_help(true)
+                .subcommand(
+                    clap::Command::new("list")
+                        .about("List comments on a spec item")
+                        .arg(                clap::Arg::new("item")
+                    .required(true)
+                    .help("Item permalink (e.g. F-1) or ID"))
+                        .arg(
+                            clap::Arg::new("json")
+                                .long("json")
+                                .action(clap::ArgAction::SetTrue)
+                                .help("Output as JSON"),
+                        ),
+                )
+                .subcommand(
+                    clap::Command::new("add")
+                        .about("Add a comment to a spec item")
+                        .arg(                clap::Arg::new("item")
+                    .required(true)
+                    .help("Item permalink (e.g. F-1) or ID"))
+                        .arg(
+                            clap::Arg::new("body")
+                                .required(false)
+                                .help("Comment body (or - / omit to read from stdin)"),
+                        ),
+                )
+                .subcommand(
+                    clap::Command::new("edit")
+                        .about("Edit a comment's body")
+                        .arg(                clap::Arg::new("item")
+                    .required(true)
+                    .help("Item permalink (e.g. F-1) or ID"))
+                        .arg(                clap::Arg::new("id")
+                    .required(true)
+                    .value_parser(clap::value_parser!(u64))
+                    .help("Comment ID"))
+                        .arg(
+                            clap::Arg::new("body")
+                                .required(false)
+                                .help("New body (or - / omit to read from stdin)"),
+                        ),
+                )
+                .subcommand(
+                    clap::Command::new("resolve")
+                        .about("Mark a comment resolved")
+                        .arg(                clap::Arg::new("item")
+                    .required(true)
+                    .help("Item permalink (e.g. F-1) or ID"))
+                        .arg(                clap::Arg::new("id")
+                    .required(true)
+                    .value_parser(clap::value_parser!(u64))
+                    .help("Comment ID")),
+                )
+                .subcommand(
+                    clap::Command::new("reopen")
+                        .about("Reopen (unresolve) a comment")
+                        .arg(                clap::Arg::new("item")
+                    .required(true)
+                    .help("Item permalink (e.g. F-1) or ID"))
+                        .arg(                clap::Arg::new("id")
+                    .required(true)
+                    .value_parser(clap::value_parser!(u64))
+                    .help("Comment ID")),
+                )
+                .subcommand(
+                    clap::Command::new("rm")
+                        .about("Delete a comment")
+                        .arg(                clap::Arg::new("item")
+                    .required(true)
+                    .help("Item permalink (e.g. F-1) or ID"))
+                        .arg(                clap::Arg::new("id")
+                    .required(true)
+                    .value_parser(clap::value_parser!(u64))
+                    .help("Comment ID"))
+                        .arg(
+                            clap::Arg::new("yes")
+                                .long("yes")
+                                .short('y')
+                                .action(clap::ArgAction::SetTrue)
+                                .help("Skip confirmation"),
+                        ),
+                ),
+        )
 }
 
 pub async fn dispatch(matches: &clap::ArgMatches, format: OutputFormat) -> Result<()> {
@@ -648,6 +765,41 @@ pub async fn dispatch(matches: &clap::ArgMatches, format: OutputFormat) -> Resul
             cost: m.get_one::<f64>("cost").copied(),
             instruction_version: m.get_one::<u32>("instruction_version").copied(),
         },
+        Some(("comments", m)) => {
+            let sub = match m.subcommand() {
+                Some(("list", cm)) => CommentsCmd::List {
+                    item: cm.get_one::<String>("item").unwrap().clone(),
+                    json: cm.get_flag("json"),
+                },
+                Some(("add", cm)) => CommentsCmd::Add {
+                    item: cm.get_one::<String>("item").unwrap().clone(),
+                    body: cm.get_one::<String>("body").cloned(),
+                },
+                Some(("edit", cm)) => CommentsCmd::Edit {
+                    item: cm.get_one::<String>("item").unwrap().clone(),
+                    id: *cm.get_one::<u64>("id").unwrap(),
+                    body: cm.get_one::<String>("body").cloned(),
+                },
+                Some(("resolve", cm)) => CommentsCmd::Resolve {
+                    item: cm.get_one::<String>("item").unwrap().clone(),
+                    id: *cm.get_one::<u64>("id").unwrap(),
+                },
+                Some(("reopen", cm)) => CommentsCmd::Reopen {
+                    item: cm.get_one::<String>("item").unwrap().clone(),
+                    id: *cm.get_one::<u64>("id").unwrap(),
+                },
+                Some(("rm", cm)) => CommentsCmd::Rm {
+                    item: cm.get_one::<String>("item").unwrap().clone(),
+                    id: *cm.get_one::<u64>("id").unwrap(),
+                    yes: cm.get_flag("yes"),
+                },
+                _ => {
+                    build_command().print_help().ok();
+                    return Ok(());
+                }
+            };
+            ItemsCmd::Comments(sub)
+        }
         _ => {
             build_command().print_help().ok();
             return Ok(());
@@ -1292,6 +1444,71 @@ pub async fn run(cmd: ItemsCmd, format: OutputFormat) -> Result<()> {
             Ok(())
         }
 
+        ItemsCmd::Comments(sub) => {
+            let (client, project_id) = client_and_project().await?;
+            match sub {
+                CommentsCmd::List { item, json } => {
+                    let comments = client.list_comments(project_id, &item).await?;
+                    let fmt = if json { OutputFormat::Json } else { format };
+                    if matches!(fmt.resolve(), OutputFormat::Json) {
+                        println!(
+                            "{}",
+                            serde_json::to_string_pretty(&serde_json::json!({
+                                "comments": comments.iter().map(comment_json).collect::<Vec<_>>(),
+                            }))?
+                        );
+                    } else if comments.is_empty() {
+                        eprintln!("No comments on {}", style(&item).cyan());
+                    } else {
+                        for c in &comments {
+                            print_comment(c);
+                        }
+                    }
+                    Ok(())
+                }
+                CommentsCmd::Add { item, body } => {
+                    let body = read_body_arg(body)?;
+                    let c = client.create_comment(project_id, &item, &body).await?;
+                    eprintln!(
+                        "Added comment {} on {}",
+                        style(c.id.map(|i| i.to_string()).unwrap_or_default()).cyan(),
+                        style(&item).cyan()
+                    );
+                    Ok(())
+                }
+                CommentsCmd::Edit { item, id, body } => {
+                    let body = read_body_arg(body)?;
+                    client.update_comment(project_id, &item, id, &body).await?;
+                    eprintln!("Edited comment {}", style(id.to_string()).cyan());
+                    Ok(())
+                }
+                CommentsCmd::Resolve { item, id } => {
+                    client.resolve_comment(project_id, &item, id).await?;
+                    eprintln!("Resolved comment {}", style(id.to_string()).green());
+                    Ok(())
+                }
+                CommentsCmd::Reopen { item, id } => {
+                    client.unresolve_comment(project_id, &item, id).await?;
+                    eprintln!("Reopened comment {}", style(id.to_string()).yellow());
+                    Ok(())
+                }
+                CommentsCmd::Rm { item, id, yes } => {
+                    if !yes {
+                        eprint!("Delete comment {id}? [y/N] ");
+                        let mut input = String::new();
+                        std::io::stdin().read_line(&mut input)?;
+                        if !input.trim().eq_ignore_ascii_case("y") {
+                            eprintln!("Cancelled.");
+                            return Ok(());
+                        }
+                    }
+                    client.delete_comment(project_id, &item, id).await?;
+                    eprintln!("Deleted comment {}", style(id.to_string()).cyan());
+                    Ok(())
+                }
+            }
+        }
+
         ItemsCmd::RecordRun {
             item,
             session_key,
@@ -1409,6 +1626,64 @@ fn step_chain(chain: &[&str], from: &str, to: &str) -> Vec<String> {
 // Tests
 // ---------------------------------------------------------------------------
 
+/// Resolve a comment body argument: literal, "-" for stdin, or None -> stdin.
+fn read_body_arg(body: Option<String>) -> Result<String> {
+    match body.as_deref() {
+        None | Some("-") => {
+            let mut buf = String::new();
+            std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)?;
+            let trimmed = buf.trim().to_string();
+            if trimmed.is_empty() {
+                anyhow::bail!("empty comment body");
+            }
+            Ok(trimmed)
+        }
+        Some(s) => Ok(s.to_string()),
+    }
+}
+
+fn comment_json(c: &funcspec_client::Comment) -> serde_json::Value {
+    serde_json::json!({
+        "id": c.id,
+        "body": c.body,
+        "resolved": c.resolved,
+        "author": c.author.as_ref().map(|u| serde_json::json!({
+            "id": u.id, "email": u.email, "name": u.name,
+        })),
+        "resolved_by": c.resolved_by.as_ref().map(|u| serde_json::json!({
+            "id": u.id, "email": u.email, "name": u.name,
+        })),
+        "resolved_at": c.resolved_at,
+        "created_at": c.created_at,
+        "updated_at": c.updated_at,
+    })
+}
+
+fn print_comment(c: &funcspec_client::Comment) {
+    let id = c.id.map(|i| i.to_string()).unwrap_or_else(|| "?".into());
+    let who = c
+        .author
+        .as_ref()
+        .and_then(|u| u.name.clone().or_else(|| u.email.clone()))
+        .unwrap_or_else(|| "unknown".into());
+    let when = c.created_at.clone().unwrap_or_default();
+    let mark = if c.resolved {
+        style("[resolved]").green().to_string()
+    } else {
+        String::new()
+    };
+    println!(
+        "{} {} {} {}",
+        style(format!("#{id}")).cyan().bold(),
+        style(who).dim(),
+        style(when).dim(),
+        mark
+    );
+    if let Some(b) = &c.body {
+        println!("  {b}");
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1487,6 +1762,29 @@ mod tests {
             OutputFormat::Table
         };
         assert_eq!(fmt, OutputFormat::Bare);
+    }
+
+    #[test]
+    fn build_command_parses_comments_subcommands() {
+        let cmd = build_command();
+        let m = cmd
+            .try_get_matches_from(vec!["items", "comments", "list", "F-1"])
+            .unwrap();
+        let (sub, sm) = m.subcommand().unwrap();
+        assert_eq!(sub, "comments");
+        let (csub, cm) = sm.subcommand().unwrap();
+        assert_eq!(csub, "list");
+        assert_eq!(cm.get_one::<String>("item").unwrap(), "F-1");
+
+        let cmd = build_command();
+        let m = cmd
+            .try_get_matches_from(vec!["items", "comments", "rm", "F-1", "24", "-y"])
+            .unwrap();
+        let (_s, sm) = m.subcommand().unwrap();
+        let (csub, cm) = sm.subcommand().unwrap();
+        assert_eq!(csub, "rm");
+        assert_eq!(*cm.get_one::<u64>("id").unwrap(), 24u64);
+        assert!(cm.get_flag("yes"));
     }
 
     #[test]

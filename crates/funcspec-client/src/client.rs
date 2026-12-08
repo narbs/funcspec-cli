@@ -1417,6 +1417,143 @@ Body: {text}"
         Ok(())
     }
 
+    // -----------------------------------------------------------------------
+    // Comments (spec-item conversations). Endpoints are nested under
+    // /projects/:pid/spec/items/:item/comments. The item is addressable by
+    // numeric id OR permalink (e.g. F-1); the server resolves both.
+    // -----------------------------------------------------------------------
+
+    /// List comments on a spec item (chronological).
+    pub async fn list_comments(&self, project_id: u64, item: &str) -> Result<Vec<Comment>, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments"
+        ));
+        debug!(%url, "list_comments");
+        let resp = self
+            .request_with_retry(|| self.http.get(&url).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Vec<Comment>> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Create a comment on a spec item.
+    pub async fn create_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        body: &str,
+    ) -> Result<Comment, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments"
+        ));
+        debug!(%url, "create_comment");
+        let params = CommentParams {
+            comment: CommentBody {
+                body: body.to_string(),
+            },
+        };
+        let resp = self
+            .request_with_retry(|| self.http.post(&url).json(&params).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Comment> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Update a comment's body.
+    pub async fn update_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<Comment, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments/{comment_id}"
+        ));
+        debug!(%url, "update_comment");
+        let params = CommentParams {
+            comment: CommentBody {
+                body: body.to_string(),
+            },
+        };
+        let resp = self
+            .request_with_retry(|| self.http.patch(&url).json(&params).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Comment> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Mark a comment resolved.
+    pub async fn resolve_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        comment_id: u64,
+    ) -> Result<Comment, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments/{comment_id}/resolve"
+        ));
+        debug!(%url, "resolve_comment");
+        let resp = self
+            .request_with_retry(|| self.http.post(&url).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Comment> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Reopen (unresolve) a comment.
+    pub async fn unresolve_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        comment_id: u64,
+    ) -> Result<Comment, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments/{comment_id}/unresolve"
+        ));
+        debug!(%url, "unresolve_comment");
+        let resp = self
+            .request_with_retry(|| self.http.post(&url).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Comment> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Delete a comment.
+    pub async fn delete_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        comment_id: u64,
+    ) -> Result<(), Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments/{comment_id}"
+        ));
+        debug!(%url, "delete_comment");
+        let resp = self
+            .request_with_retry(|| self.http.delete(&url).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        Ok(())
+    }
+
     /// Add one or more spec items to a release version (by semver or id).
     /// Items are identified by permalink (e.g. "T-414") or numeric id.
     /// F-517 membership: POST /projects/:pid/release_versions/:ver/items
