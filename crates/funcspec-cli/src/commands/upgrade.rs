@@ -497,7 +497,8 @@ async fn script_upgrade(exe: &Path, version: &str, timeout: u64, json: bool) -> 
 
     let expected = find_checksum(&checksums, &asset)
         .with_context(|| t!("cmd.upgrade.msg.checksum_missing", asset = asset).to_string())?;
-    let actual = format!("{:x}", Sha256::digest(&archive));
+    let digest = Sha256::digest(&archive);
+    let actual: String = digest.iter().map(|b| format!("{b:02x}")).collect();
     if !expected.eq_ignore_ascii_case(&actual) {
         bail!(
             "{}",
