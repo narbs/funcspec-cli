@@ -1469,6 +1469,9 @@ pub async fn run(cmd: ItemsCmd, format: OutputFormat) -> Result<()> {
                 CommentsCmd::Add { item, body } => {
                     let body = read_body_arg(body)?;
                     let c = client.create_comment(project_id, &item, &body).await?;
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&comment_json(&c))?);
+                    }
                     eprintln!(
                         "Added comment {} on {}",
                         style(c.id.map(|i| i.to_string()).unwrap_or_default()).cyan(),
@@ -1478,17 +1481,26 @@ pub async fn run(cmd: ItemsCmd, format: OutputFormat) -> Result<()> {
                 }
                 CommentsCmd::Edit { item, id, body } => {
                     let body = read_body_arg(body)?;
-                    client.update_comment(project_id, &item, id, &body).await?;
+                    let c = client.update_comment(project_id, &item, id, &body).await?;
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&comment_json(&c))?);
+                    }
                     eprintln!("Edited comment {}", style(id.to_string()).cyan());
                     Ok(())
                 }
                 CommentsCmd::Resolve { item, id } => {
-                    client.resolve_comment(project_id, &item, id).await?;
+                    let c = client.resolve_comment(project_id, &item, id).await?;
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&comment_json(&c))?);
+                    }
                     eprintln!("Resolved comment {}", style(id.to_string()).green());
                     Ok(())
                 }
                 CommentsCmd::Reopen { item, id } => {
-                    client.unresolve_comment(project_id, &item, id).await?;
+                    let c = client.unresolve_comment(project_id, &item, id).await?;
+                    if as_json {
+                        println!("{}", serde_json::to_string_pretty(&comment_json(&c))?);
+                    }
                     eprintln!("Reopened comment {}", style(id.to_string()).yellow());
                     Ok(())
                 }
@@ -1632,11 +1644,13 @@ fn read_body_arg(body: Option<String>) -> Result<String> {
         None | Some("-") => {
             let mut buf = String::new();
             std::io::Read::read_to_string(&mut std::io::stdin(), &mut buf)?;
-            let trimmed = buf.trim().to_string();
-            if trimmed.is_empty() {
+            if buf.trim().is_empty() {
                 anyhow::bail!("empty comment body");
             }
-            Ok(trimmed)
+            // Preserve the original buffer (meaningful Markdown whitespace/indentation),
+            // but drop a single trailing newline shells commonly append.
+            let body = buf.strip_suffix("\n").unwrap_or(&buf).to_string();
+            Ok(body)
         }
         Some(s) => Ok(s.to_string()),
     }
