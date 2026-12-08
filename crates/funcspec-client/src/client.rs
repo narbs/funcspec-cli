@@ -1417,6 +1417,143 @@ Body: {text}"
         Ok(())
     }
 
+    // -----------------------------------------------------------------------
+    // Comments (spec-item conversations). Endpoints are nested under
+    // /projects/:pid/spec/items/:item/comments. The item is addressable by
+    // numeric id OR permalink (e.g. F-1); the server resolves both.
+    // -----------------------------------------------------------------------
+
+    /// List comments on a spec item (chronological).
+    pub async fn list_comments(&self, project_id: u64, item: &str) -> Result<Vec<Comment>, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments"
+        ));
+        debug!(%url, "list_comments");
+        let resp = self
+            .request_with_retry(|| self.http.get(&url).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Vec<Comment>> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Create a comment on a spec item.
+    pub async fn create_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        body: &str,
+    ) -> Result<Comment, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments"
+        ));
+        debug!(%url, "create_comment");
+        let params = CommentParams {
+            comment: CommentBody {
+                body: body.to_string(),
+            },
+        };
+        let resp = self
+            .request_with_retry(|| self.http.post(&url).json(&params).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Comment> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Update a comment's body.
+    pub async fn update_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        comment_id: u64,
+        body: &str,
+    ) -> Result<Comment, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments/{comment_id}"
+        ));
+        debug!(%url, "update_comment");
+        let params = CommentParams {
+            comment: CommentBody {
+                body: body.to_string(),
+            },
+        };
+        let resp = self
+            .request_with_retry(|| self.http.patch(&url).json(&params).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Comment> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Mark a comment resolved.
+    pub async fn resolve_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        comment_id: u64,
+    ) -> Result<Comment, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments/{comment_id}/resolve"
+        ));
+        debug!(%url, "resolve_comment");
+        let resp = self
+            .request_with_retry(|| self.http.post(&url).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Comment> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Reopen (unresolve) a comment.
+    pub async fn unresolve_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        comment_id: u64,
+    ) -> Result<Comment, Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments/{comment_id}/unresolve"
+        ));
+        debug!(%url, "unresolve_comment");
+        let resp = self
+            .request_with_retry(|| self.http.post(&url).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        let body: ApiResponse<Comment> = resp.json().await?;
+        Ok(body.data)
+    }
+
+    /// Delete a comment.
+    pub async fn delete_comment(
+        &self,
+        project_id: u64,
+        item: &str,
+        comment_id: u64,
+    ) -> Result<(), Error> {
+        let url = self.api_url(&format!(
+            "/projects/{project_id}/spec/items/{item}/comments/{comment_id}"
+        ));
+        debug!(%url, "delete_comment");
+        let resp = self
+            .request_with_retry(|| self.http.delete(&url).send())
+            .await?;
+        if !resp.status().is_success() {
+            return Err(Error::from_response(resp).await);
+        }
+        Ok(())
+    }
+
     /// Add one or more spec items to a release version (by semver or id).
     /// Items are identified by permalink (e.g. "T-414") or numeric id.
     /// F-517 membership: POST /projects/:pid/release_versions/:ver/items
@@ -2734,5 +2871,148 @@ mod tests {
             .unwrap();
         assert_eq!(preview.count, 0);
         assert!(preview.items.is_empty());
+    }
+
+    // -----------------------------------------------------------------------
+    // Comments HTTP-contract coverage (client <-> server). Guards the nested
+    // /spec/items/:item/comments routes, request bodies, and response parsing
+    // so the live staging round-trips are backed by durable regression tests.
+    // -----------------------------------------------------------------------
+
+    #[tokio::test]
+    async fn list_comments_parses_array() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/projects/7/spec/items/F-1/comments"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": [
+                    {"id": 1, "body": "first", "resolved": false,
+                     "author": {"id": 3, "email": "a@b.com", "name": "Ann"},
+                     "created_at": "2026-01-01T00:00:00Z"},
+                    {"id": 2, "body": "second", "resolved": true,
+                     "resolved_by": {"id": 3, "email": "a@b.com", "name": "Ann"}}
+                ]
+            })))
+            .mount(&server)
+            .await;
+
+        let client = make_client(&server.uri()).await;
+        let comments = client.list_comments(7, "F-1").await.unwrap();
+        assert_eq!(comments.len(), 2);
+        assert_eq!(comments[0].id, Some(1));
+        assert_eq!(comments[0].body.as_deref(), Some("first"));
+        assert!(!comments[0].resolved);
+        assert_eq!(
+            comments[0].author.as_ref().unwrap().name.as_deref(),
+            Some("Ann")
+        );
+        assert!(comments[1].resolved);
+        assert_eq!(comments[1].resolved_by.as_ref().unwrap().id, Some(3));
+    }
+
+    #[tokio::test]
+    async fn create_comment_posts_body_and_parses() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/projects/7/spec/items/F-1/comments"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({"comment": {"body": "hello"}}),
+            ))
+            .respond_with(ResponseTemplate::new(201).set_body_json(serde_json::json!({
+                "data": {"id": 10, "body": "hello", "resolved": false}
+            })))
+            .mount(&server)
+            .await;
+
+        let client = make_client(&server.uri()).await;
+        let c = client.create_comment(7, "F-1", "hello").await.unwrap();
+        assert_eq!(c.id, Some(10));
+        assert_eq!(c.body.as_deref(), Some("hello"));
+    }
+
+    #[tokio::test]
+    async fn update_comment_patches_body() {
+        let server = MockServer::start().await;
+        Mock::given(method("PATCH"))
+            .and(path("/api/v1/projects/7/spec/items/F-1/comments/10"))
+            .and(wiremock::matchers::body_json(
+                serde_json::json!({"comment": {"body": "edited"}}),
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"id": 10, "body": "edited", "resolved": false}
+            })))
+            .mount(&server)
+            .await;
+
+        let client = make_client(&server.uri()).await;
+        let c = client.update_comment(7, "F-1", 10, "edited").await.unwrap();
+        assert_eq!(c.body.as_deref(), Some("edited"));
+    }
+
+    #[tokio::test]
+    async fn resolve_comment_posts_resolve_route() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/api/v1/projects/7/spec/items/F-1/comments/10/resolve",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"id": 10, "body": "x", "resolved": true,
+                         "resolved_by": {"id": 3, "email": "a@b.com", "name": "Ann"}}
+            })))
+            .mount(&server)
+            .await;
+
+        let client = make_client(&server.uri()).await;
+        let c = client.resolve_comment(7, "F-1", 10).await.unwrap();
+        assert!(c.resolved);
+        assert_eq!(c.resolved_by.as_ref().unwrap().name.as_deref(), Some("Ann"));
+    }
+
+    #[tokio::test]
+    async fn unresolve_comment_posts_unresolve_route() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path(
+                "/api/v1/projects/7/spec/items/F-1/comments/10/unresolve",
+            ))
+            .respond_with(ResponseTemplate::new(200).set_body_json(serde_json::json!({
+                "data": {"id": 10, "body": "x", "resolved": false}
+            })))
+            .mount(&server)
+            .await;
+
+        let client = make_client(&server.uri()).await;
+        let c = client.unresolve_comment(7, "F-1", 10).await.unwrap();
+        assert!(!c.resolved);
+    }
+
+    #[tokio::test]
+    async fn delete_comment_accepts_204() {
+        let server = MockServer::start().await;
+        Mock::given(method("DELETE"))
+            .and(path("/api/v1/projects/7/spec/items/F-1/comments/10"))
+            .respond_with(ResponseTemplate::new(204))
+            .mount(&server)
+            .await;
+
+        let client = make_client(&server.uri()).await;
+        client.delete_comment(7, "F-1", 10).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn list_comments_propagates_not_found() {
+        let server = MockServer::start().await;
+        Mock::given(method("GET"))
+            .and(path("/api/v1/projects/7/spec/items/NOPE/comments"))
+            .respond_with(ResponseTemplate::new(404).set_body_json(serde_json::json!({
+                "error": "Not found"
+            })))
+            .mount(&server)
+            .await;
+
+        let client = make_client(&server.uri()).await;
+        let err = client.list_comments(7, "NOPE").await.unwrap_err();
+        assert!(matches!(err, crate::error::Error::NotFound(_)));
     }
 }

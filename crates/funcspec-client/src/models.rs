@@ -1127,6 +1127,53 @@ pub struct CreateSnapshotParams {
 }
 
 // ---------------------------------------------------------------------------
+// Comments
+// ---------------------------------------------------------------------------
+
+/// A lightweight user reference embedded in a comment (author / resolver).
+#[derive(Debug, Clone, Deserialize)]
+pub struct CommentUser {
+    #[serde(default)]
+    pub id: Option<u64>,
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+/// A spec-item comment as returned by the API (flat JSON, not JSON:API-nested).
+#[derive(Debug, Clone, Deserialize)]
+pub struct Comment {
+    #[serde(default)]
+    pub id: Option<u64>,
+    #[serde(default)]
+    pub body: Option<String>,
+    #[serde(default)]
+    pub resolved: bool,
+    #[serde(default)]
+    pub author: Option<CommentUser>,
+    #[serde(default)]
+    pub resolved_by: Option<CommentUser>,
+    #[serde(default)]
+    pub resolved_at: Option<String>,
+    #[serde(default)]
+    pub created_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
+}
+
+/// Request body for creating/updating a comment: {"comment":{"body":...}}.
+#[derive(Debug, Serialize)]
+pub struct CommentBody {
+    pub body: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct CommentParams {
+    pub comment: CommentBody,
+}
+
+// ---------------------------------------------------------------------------
 // Tests
 // ---------------------------------------------------------------------------
 

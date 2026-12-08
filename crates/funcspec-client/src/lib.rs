@@ -12,6 +12,8 @@ pub use models::{
     ActionTypeUsage,
     AgentInstructions,
     AuditResult,
+    Comment,
+    CommentUser,
     CreateItemParams,
     CreateProjectParams,
     CreateRepositoryParams,
