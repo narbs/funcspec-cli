@@ -42,7 +42,7 @@ open = { workspace = true }
 dialoguer = "0.12"
 rpassword = "7"
 rust-i18n = { workspace = true }
-sha2 = "0.10"
+sha2 = "0.11"
 self-replace = "1"
 
 [target.'cfg(unix)'.dependencies]
