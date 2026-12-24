@@ -65,7 +65,7 @@ pub fn build_cli() -> Command {
                 .long("timeout")
                 .global(true)
                 .value_parser(clap::value_parser!(u64))
-                .help("Request timeout in seconds (default 30; audit calls default to 180)"),
+                .help("Request timeout in seconds (default 30; audit calls default to 360)"),
         )
         .arg(
             Arg::new("profile")

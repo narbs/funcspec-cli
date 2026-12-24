@@ -152,7 +152,11 @@ async fn poll_job_with_spinner(
     spinner_msg: &str,
 ) -> Result<funcspec_client::Job> {
     let pb = make_spinner(spinner_msg);
-    let timeout = Duration::from_secs(300);
+    // Batch jobs (review-all / audit-all) process many items sequentially, each
+    // of which can now take up to the server's 300s per-call ceiling. A 300s
+    // overall poll budget gave up on anything but a tiny project. Allow a long
+    // wall-clock budget; the server, not this poll, bounds a single call.
+    let timeout = Duration::from_secs(3600);
 
     let result = tokio::select! {
         result = client.poll_job_until_done(project_id, job_id, timeout) => result,
