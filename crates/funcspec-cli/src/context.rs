@@ -10,8 +10,14 @@ static PROFILE_OVERRIDE: OnceLock<Option<String>> = OnceLock::new();
 
 /// Default request timeout (seconds) when no --timeout override is given.
 const DEFAULT_TIMEOUT_SECS: u64 = 30;
-/// Default request timeout (seconds) for synchronous long-running audit calls.
-pub const AUDIT_TIMEOUT_SECS: u64 = 180;
+/// Default request timeout (seconds) for synchronous long-running LLM calls
+/// (`ai review`, `ai audit`). Must comfortably exceed the SERVER's own LLM
+/// read timeout, or a slow-but-valid response fails client-side instead.
+/// The server (app/services/llm_client.rb) caps a single LLM call at 300s;
+/// this adds margin for queue wait, parsing, DB writes, and network. Raising
+/// the server cap for verbose opus reviews made the old 180s too tight.
+/// Override with --timeout for anything larger.
+pub const AUDIT_TIMEOUT_SECS: u64 = 360;
 
 /// Set the global project override from --project flag (call once at startup).
 pub fn set_project_override(project: Option<String>) {
